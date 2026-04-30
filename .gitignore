@@ -1,0 +1,96 @@
+# ========================
+
+# Node.js Backend .gitignore
+
+# ========================
+
+# Dependencies
+
+node_modules/
+
+# Logs
+
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime data
+
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage
+
+coverage/
+*.lcov
+
+# Build / dist
+
+dist/
+build/
+.tmp/
+out/
+
+# Environment variables
+
+.env
+.env.*
+!.env.example
+
+# OS files
+
+.DS_Store
+Thumbs.db
+
+# IDE / Editor
+
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Debug
+
+*.stackdump
+
+# Optional npm cache
+
+.npm
+
+# Optional eslint cache
+
+.eslintcache
+
+# Optional parcel cache
+
+.cache
+
+# Optional Next.js / similar (if mixed repo)
+
+.next/
+
+# Optional uploads (VERY IMPORTANT for backend apps)
+
+uploads/
+public/uploads/
+
+# Optional database files (if using sqlite or local db)
+
+*.sqlite
+*.sqlite3
+*.db
+
+# Optional Firebase / Google configs (sensitive)
+
+google-services.json
+serviceAccountKey.json
+
+# Optional temp files
+
+tmp/
+temp/
