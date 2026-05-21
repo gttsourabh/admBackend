@@ -4,7 +4,9 @@ const { sendPushNotification } = require('../utils/fcm');
 
 exports.createDuty = async (req, res, next) => {
   try {
-    const duty = await Duty.create({ ...req.body, createdBy: req.user._id });
+    const body = { ...req.body, createdBy: req.user._id };
+    if (!body.officerId) { body.officerId = undefined; body.officerName = body.officerName || ''; }
+    const duty = await Duty.create(body);
     const dutyJson = duty.toJSON();
 
     if (duty.officerId) {
@@ -25,12 +27,40 @@ exports.createDuty = async (req, res, next) => {
   }
 };
 
+exports.confirmDuty = async (req, res, next) => {
+  try {
+    const duty = await Duty.findById(req.params.id);
+    if (!duty) return res.status(404).json({ message: 'Duty not found' });
+
+    if (req.user.role === 'OFFICER' && duty.officerId && duty.officerId.toString() !== req.user._id.toString())
+      return res.status(403).json({ message: 'Access denied' });
+
+    duty.officerConfirmed = true;
+    await duty.save();
+
+    const admins = await User.find({ role: 'ADMIN', fcmToken: { $ne: null } }).select('fcmToken');
+    for (const admin of admins) {
+      sendPushNotification({
+        token: admin.fcmToken,
+        title: 'Duty Confirmed',
+        body: `${duty.officerName || 'Officer'} confirmed duty for Flight ${duty.flightNo} on ${duty.date}`,
+        data: { dutyId: duty.toJSON().id },
+      });
+    }
+
+    res.json(duty.toJSON());
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.getDuties = async (req, res, next) => {
   try {
-    const { status, officerId, airportId, terminalId, dateFrom, dateTo, page = 1, limit = 20 } = req.query;
+    const { status, officerId, airportId, terminalId, dateFrom, dateTo, mine, page = 1, limit = 20 } = req.query;
     const filter = {};
 
-    if (req.user.role === 'OFFICER') filter.officerId = req.user._id;
+    // Officers: show all duties by default; mine=true restricts to their own
+    if (req.user.role === 'OFFICER' && mine === 'true') filter.officerId = req.user._id;
     if (status) filter.status = status;
     if (officerId && req.user.role === 'ADMIN') filter.officerId = officerId;
     if (airportId) filter.airportId = airportId;
@@ -43,7 +73,7 @@ exports.getDuties = async (req, res, next) => {
 
     const skip = (Number(page) - 1) * Number(limit);
     const [duties, total] = await Promise.all([
-      Duty.find(filter).sort({ date: -1, createdAt: -1 }).skip(skip).limit(Number(limit)),
+      Duty.find(filter).sort({ date: -1, flightTime: -1 }).skip(skip).limit(Number(limit)),
       Duty.countDocuments(filter),
     ]);
 
@@ -61,9 +91,86 @@ exports.getDutyById = async (req, res, next) => {
   try {
     const duty = await Duty.findById(req.params.id);
     if (!duty) return res.status(404).json({ message: 'Duty not found' });
+    res.json(duty.toJSON());
+  } catch (err) {
+    next(err);
+  }
+};
 
-    if (req.user.role === 'OFFICER' && duty.officerId.toString() !== req.user._id.toString())
-      return res.status(403).json({ message: 'Access denied' });
+exports.assignOfficer = async (req, res, next) => {
+  try {
+    const { officerId, officerName } = req.body;
+    const duty = await Duty.findById(req.params.id);
+    if (!duty) return res.status(404).json({ message: 'Duty not found' });
+
+    let resolvedName = officerName || '';
+    if (officerId && !resolvedName) {
+      const officer = await User.findById(officerId).select('name');
+      if (officer) resolvedName = officer.name;
+    }
+
+    duty.officerId = officerId || undefined;
+    duty.officerName = resolvedName;
+    duty.officerConfirmed = false;
+    await duty.save();
+
+    if (duty.officerId) {
+      const officer = await User.findById(duty.officerId).select('fcmToken name');
+      if (officer?.fcmToken) {
+        sendPushNotification({
+          token: officer.fcmToken,
+          title: 'Duty Assigned',
+          body: `Flight ${duty.flightNo || '—'} at ${duty.airportName || 'Airport'} on ${duty.date || '—'}`,
+          data: { dutyId: duty.toJSON().id },
+        });
+      }
+    }
+
+    res.json(duty.toJSON());
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.claimDuty = async (req, res, next) => {
+  try {
+    const duty = await Duty.findById(req.params.id);
+    if (!duty) return res.status(404).json({ message: 'Duty not found' });
+    if (duty.officerId) return res.status(409).json({ message: 'Duty already claimed by another officer' });
+
+    duty.officerId = req.user._id;
+    duty.officerName = req.user.name;
+    duty.officerConfirmed = false;
+    await duty.save();
+
+    const admins = await User.find({ role: 'ADMIN', fcmToken: { $ne: null } }).select('fcmToken');
+    for (const admin of admins) {
+      sendPushNotification({
+        token: admin.fcmToken,
+        title: 'Duty Claimed',
+        body: `${req.user.name} claimed duty for Flight ${duty.flightNo} on ${duty.date}`,
+        data: { dutyId: duty.toJSON().id },
+      });
+    }
+
+    res.json(duty.toJSON());
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.releaseDuty = async (req, res, next) => {
+  try {
+    const duty = await Duty.findById(req.params.id);
+    if (!duty) return res.status(404).json({ message: 'Duty not found' });
+
+    if (!duty.officerId || duty.officerId.toString() !== req.user._id.toString())
+      return res.status(403).json({ message: 'You have not claimed this duty' });
+
+    duty.officerId = undefined;
+    duty.officerName = '';
+    duty.officerConfirmed = false;
+    await duty.save();
 
     res.json(duty.toJSON());
   } catch (err) {
@@ -81,10 +188,30 @@ exports.updateDutyStatus = async (req, res, next) => {
     const duty = await Duty.findById(req.params.id);
     if (!duty) return res.status(404).json({ message: 'Duty not found' });
 
-    if (req.user.role === 'OFFICER' && duty.officerId.toString() !== req.user._id.toString())
+    if (req.user.role === 'OFFICER' && duty.officerId && duty.officerId.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Access denied' });
 
     duty.status = status;
+    await duty.save();
+    res.json(duty.toJSON());
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.updateDuty = async (req, res, next) => {
+  try {
+    const allowed = [
+      'date', 'reportingTime', 'guestArrivalTime', 'officeType',
+      'from', 'to', 'flightNo', 'flightTime', 'airportId', 'airportName',
+      'terminalId', 'terminalName', 'arrivalDeparture', 'noOfPassengers',
+      'travellerName', 'travellerPhone',
+    ];
+    const duty = await Duty.findById(req.params.id);
+    if (!duty) return res.status(404).json({ message: 'Duty not found' });
+    for (const field of allowed) {
+      if (req.body[field] !== undefined) duty[field] = req.body[field];
+    }
     await duty.save();
     res.json(duty.toJSON());
   } catch (err) {

@@ -7,7 +7,6 @@ const seed = async () => {
   console.log('Connected to MongoDB');
 
   const adminExists = await User.findOne({ role: 'ADMIN' });
-  
   if (adminExists) {
     console.log('Admin already exists, skipping seed');
     process.exit(0);
